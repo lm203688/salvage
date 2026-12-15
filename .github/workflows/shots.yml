@@ -3,6 +3,9 @@ name: Shots
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   shots:
     name: Simulator screenshots
