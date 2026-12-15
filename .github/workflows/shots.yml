@@ -1,0 +1,99 @@
+name: Shots
+
+on:
+  workflow_dispatch:
+
+jobs:
+  shots:
+    name: Simulator screenshots
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Generate project
+        run: xcodegen generate
+
+      - name: Build for simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project Salvage.xcodeproj -scheme Salvage -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build > sim.log 2>&1 \
+            || (grep -n "error:" sim.log | head -30; tail -20 sim.log; exit 1)
+          ls -d build/Build/Products/Release-iphonesimulator/Salvage.app
+
+      - name: Capture iPhone and iPad screens
+        run: |
+          set -euo pipefail
+          APP=build/Build/Products/Release-iphonesimulator/Salvage.app
+          BUNDLE=com.lixing.compileerrorsrecompile
+          mkdir -p shots
+          echo "== available devices =="
+          xcrun simctl list devices available | head -40
+
+          # run a command under a hard deadline so a stuck simulator cannot hang the job
+          guarded () {
+            perl -e 'alarm shift; exec @ARGV' "$@"
+          }
+
+          pick () {
+            xcrun simctl list devices available -j \
+              | jq -r --arg n "$1" '.devices | to_entries[] | .value[] | select(.name==$n and .isAvailable) | .udid' \
+              | head -1
+          }
+
+          boot () {
+            echo "::group::boot $1"
+            UDID=$(pick "$1")
+            test -n "$UDID" || { echo "no simulator named $1"; exit 1; }
+            echo "udid $UDID"
+            echo "boot"
+            guarded 60 xcrun simctl boot "$UDID" || true
+            echo "bootstatus"
+            guarded 240 xcrun simctl bootstatus "$UDID" -b || echo "bootstatus timed out, continuing"
+            echo "install"
+            guarded 180 xcrun simctl install "$UDID" "$APP"
+            echo "::endgroup::"
+            echo "device $1 -> $UDID"
+          }
+
+          shoot () {
+            SCREEN="$1"
+            OUT="$2"
+            echo "shoot $SCREEN -> $OUT"
+            xcrun simctl terminate "$UDID" "$BUNDLE" 2>/dev/null || true
+            guarded 60 xcrun simctl launch "$UDID" "$BUNDLE" "--screen=$SCREEN" || true
+            sleep 4
+            guarded 60 xcrun simctl io "$UDID" screenshot "shots/$OUT"
+            echo "captured $OUT"
+          }
+
+          boot "iPhone 16 Pro Max"
+          shoot home iphone-home.png
+          shoot bench iphone-bench.png
+          shoot quiet iphone-quiet.png
+          shoot report iphone-report.png
+          shoot lost iphone-lost.png
+          xcrun simctl shutdown "$UDID" 2>/dev/null || true
+
+          boot "iPad Pro 13-inch (M4)"
+          shoot home ipad-home.png
+          shoot bench ipad-bench.png
+          shoot report ipad-report.png
+
+          for f in shots/*.png; do
+            echo "$f $(sips -g pixelWidth -g pixelHeight "$f" | tr -d '\n')"
+          done
+
+      - name: Keep screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: shots
+          if-no-files-found: warn
+          retention-days: 14

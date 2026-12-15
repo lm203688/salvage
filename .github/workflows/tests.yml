@@ -1,0 +1,64 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Sources/**"
+      - "Tests/**"
+      - "project.yml"
+      - ".github/workflows/tests.yml"
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Engine rules on a simulator
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Generate project
+        run: xcodegen generate
+
+      - name: Pick a simulator
+        id: sim
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available | head -30
+          UDID=""
+          for NAME in "iPhone 16 Pro" "iPhone 16" "iPhone 15 Pro" "iPhone 15"; do
+            UDID=$(xcrun simctl list devices available -j \
+              | jq -r --arg n "$NAME" '.devices | to_entries[] | .value[] | select(.name==$n and .isAvailable) | .udid' \
+              | head -1)
+            if [ -n "$UDID" ]; then echo "using $NAME ($UDID)"; break; fi
+          done
+          test -n "$UDID" || { echo "no iPhone simulator found"; exit 1; }
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project Salvage.xcodeproj \
+            -scheme Salvage \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath buildtest \
+            -resultBundlePath TestResults.xcresult \
+            > test.log 2>&1 \
+            || (grep -nE "error:|Test Case .* failed|Testing failed" test.log | head -40; echo "---"; tail -40 test.log; exit 1)
+          grep -E "Test Suite .* passed|Executed .* tests" test.log | tail -6
+
+      - name: Keep test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: |
+            test.log
+            TestResults.xcresult
+          if-no-files-found: warn
+          retention-days: 14
