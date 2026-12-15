@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           APP=build/Build/Products/Release-iphonesimulator/Salvage.app
-          BUNDLE=com.lixing.compileerrorsrecompile
+          BUNDLE=com.lixing.compileerrorssalvage
           mkdir -p shots
           echo "== available devices =="
           xcrun simctl list devices available | head -40
