@@ -89,7 +89,7 @@ struct SalvageBoardView: View {
             HStack {
                 Caption(text: "COVER TWO LANES")
                 Spacer()
-                Text("GUARD \(game.guard.map(String.init).joined(separator: "/"))")
+                Text("COVER \(game.covered.map(String.init).joined(separator: "/"))")
                     .font(Face.label(9)).tracking(1.1).foregroundStyle(Ink.accent)
             }
             HStack(spacing: 8) {

@@ -11,7 +11,7 @@ final class SalvageGame: ObservableObject {
     @Published private(set) var salvaged: Int = 0
     @Published private(set) var fragments: Int = 0
     @Published private(set) var turn: Int = 0
-    @Published private(set) var guard: [Int] = [0, 1]
+    @Published private(set) var covered: [Int] = [0, 1]
     @Published private(set) var lastHit: (crew: Int, amount: Int)?
     @Published private(set) var logLine: String = "THREE RESIDUES IN THE BAY. COVER TWO LANES, THEN GIVE AN ORDER."
     @Published var phase: SquadState = .bench
@@ -42,7 +42,7 @@ final class SalvageGame: ObservableObject {
 
     /// Fixture hook: build a game already in a given state without running turns.
     init(fixture crew: [CrewMan], body: ErrorBody, bodyIndex: Int, clamps: Int, kits: Int,
-         salvaged: Int, fragments: Int, turn: Int, guard: [Int], lastHit: (crew: Int, amount: Int)?,
+         salvaged: Int, fragments: Int, turn: Int, covered: [Int], lastHit: (crew: Int, amount: Int)?,
          logLine: String, lineLost: Bool = false) {
         self.seedKey = "FIXTURE"
         self.isDaily = false
@@ -57,7 +57,7 @@ final class SalvageGame: ObservableObject {
         self.salvaged = salvaged
         self.fragments = fragments
         self.turn = turn
-        self.guard = guard
+        self.covered = covered
         self.lastHit = lastHit
         self.logLine = logLine
         self.lineLost = lineLost
@@ -97,25 +97,25 @@ final class SalvageGame: ObservableObject {
         let unique = Array(Set(lanes)).sorted()
         guard unique.count == SalvageRules.guardLanes,
               unique.allSatisfy({ $0 >= 0 && $0 < SalvageRules.lanes }) else { return false }
-        guard = unique
+        covered = unique
         return true
     }
 
     func toggleGuard(_ lane: Int) {
         guard lane >= 0, lane < SalvageRules.lanes else { return }
-        if let at = guard.firstIndex(of: lane) {
-            if guard.count > 1 { guard.remove(at: at) }
-        } else if guard.count < SalvageRules.guardLanes {
-            guard.append(lane)
-            guard.sort()
+        if let at = covered.firstIndex(of: lane) {
+            if covered.count > 1 { covered.remove(at: at) }
+        } else if covered.count < SalvageRules.guardLanes {
+            covered.append(lane)
+            covered.sort()
         } else {
-            guard.removeFirst()
-            guard.append(lane)
-            guard.sort()
+            covered.removeFirst()
+            covered.append(lane)
+            covered.sort()
         }
     }
 
-    func isGuarded(_ lane: Int) -> Bool { guard.contains(lane) }
+    func isGuarded(_ lane: Int) -> Bool { covered.contains(lane) }
 
     // MARK: Orders
 
@@ -291,7 +291,7 @@ extension SalvageGame {
             CrewMan(id: 1, name: "IVES", role: "rollback tech", hp: 4, stress: 3),
             CrewMan(id: 2, name: "ORR", role: "patcher", hp: 6, stress: 1),
         ], body: fixtureBody(1), bodyIndex: 1, clamps: 3, kits: 3, salvaged: 1, fragments: 0,
-           turn: 6, guard: [0, 2], lastHit: (1, 1),
+           turn: 6, covered: [0, 2], lastHit: (1, 1),
            logLine: "VOLLEY HIT IVES · 2 SHARDS")
     }
 
@@ -303,7 +303,7 @@ extension SalvageGame {
             CrewMan(id: 1, name: "IVES", role: "rollback tech", hp: 5, stress: 2),
             CrewMan(id: 2, name: "ORR", role: "patcher", hp: 6, stress: 0),
         ], body: body, bodyIndex: 1, clamps: 2, kits: 2, salvaged: 1, fragments: 0,
-           turn: 8, guard: [1, 2], lastHit: nil,
+           turn: 8, covered: [1, 2], lastHit: nil,
            logLine: "RACE CONDITION IS QUIET. REPAIR IT OR BLOW IT APART.")
     }
 
@@ -313,7 +313,7 @@ extension SalvageGame {
             CrewMan(id: 1, name: "IVES", role: "rollback tech", hp: 3, stress: 5),
             CrewMan(id: 2, name: "ORR", role: "patcher", hp: 5, stress: 2),
         ], body: fixtureBody(2), bodyIndex: 2, clamps: 1, kits: 1, salvaged: 2, fragments: 1,
-           turn: 14, guard: [0, 1], lastHit: nil,
+           turn: 14, covered: [0, 1], lastHit: nil,
            logLine: "BAY CLEAR.")
         game.phase = .report
         game.verdict = .recovered
@@ -326,7 +326,7 @@ extension SalvageGame {
             CrewMan(id: 1, name: "IVES", role: "rollback tech", hp: 0, stress: 8),
             CrewMan(id: 2, name: "ORR", role: "patcher", hp: 0, stress: 6),
         ], body: fixtureBody(2), bodyIndex: 2, clamps: 0, kits: 1, salvaged: 1, fragments: 2,
-           turn: 19, guard: [1, 2], lastHit: nil,
+           turn: 19, covered: [1, 2], lastHit: nil,
            logLine: "THE LINE IS LOST. NO ONE IS STANDING.", lineLost: true)
     }
 }
