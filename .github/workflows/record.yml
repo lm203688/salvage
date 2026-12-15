@@ -1,0 +1,134 @@
+﻿name: record
+
+on:
+  workflow_dispatch:
+    # Fallback lane for the Guideline 2.1 Information Needed screen recording.
+    # Produces a Simulator (not physical-device) walkthrough of the home card,
+    # a round in progress and the report verdict. Automation cannot drive taps
+    # or the keyboard, so key input and the verdict transition are not driven
+    # by script; those flows are described in the App Review Notes. Upload the
+    # .mov to review attachments after downloading the artifact locally.
+
+env:
+  SCHEME: Salvage
+  BUNDLE_ID: com.lixing.compileerrorssalvage
+  APP_PRODUCT: Salvage.app
+  SEGMENTS: home bench report
+
+jobs:
+  recording:
+    name: Review recording (Simulator, iPhone)
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select newest usable Xcode
+        run: |
+          set -euo pipefail
+          chosen=""
+          for app in $(ls -d /Applications/Xcode*.app 2>/dev/null | sort -Vr); do
+            if [ -d "$app/Contents/Developer" ]; then chosen="$app"; break; fi
+          done
+          test -n "$chosen" || { echo "::error::No Xcode toolchain"; exit 1; }
+          sudo xcode-select -s "$chosen/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          set -euo pipefail
+          if command -v xcodegen >/dev/null 2>&1; then xcodegen --version; exit 0; fi
+          if command -v brew >/dev/null 2>&1; then brew install xcodegen && xcodegen --version && exit 0; fi
+          mkdir -p "$RUNNER_TEMP/xcodegen" "$HOME/.local/bin"
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip
+          unzip -q -o "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+          bin=$(find "$RUNNER_TEMP/xcodegen" -type f -name xcodegen -perm -u+x | head -1)
+          cp "$bin" "$HOME/.local/bin/xcodegen"; chmod +x "$HOME/.local/bin/xcodegen"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build for simulator
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project "${SCHEME}.xcodeproj" \
+            -scheme "$SCHEME" \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            -quiet
+
+      - name: Record review walkthrough
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/$APP_PRODUCT"
+          test -d "$APP" || { echo "::error::App not built"; exit 1; }
+          mkdir -p "recordings"
+          OUT="recordings/review-recording.mov"
+
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          d = json.load(sys.stdin)["devices"]
+          names = [x["name"] for rt in d.values() for x in rt if x.get("isAvailable", True)]
+          std = [n for n in names if re.match(r"iPhone 1[5-6](?! Pro Max)$", n)]
+          cand = sorted(std, key=lambda s: int(re.search(r"iPhone (\d+)", s).group(1)), reverse=True)
+          print(cand[0] if cand else "")')
+          echo "device: $DEVICE"
+          test -n "$DEVICE" || { echo "::error::No matching simulator"; exit 1; }
+
+          xcrun simctl boot "$DEVICE" 2>/dev/null || true
+          xcrun simctl bootstatus "$DEVICE" -b || true
+          xcrun simctl install "$DEVICE" "$APP"
+          xcrun simctl status_bar "$DEVICE" override \
+            --time "9:41" --batteryState charged --batteryLevel 100 \
+            --wifiBars 3 --cellularBars 4 2>/dev/null || true
+          xcrun simctl terminate "$DEVICE" "$BUNDLE_ID" 2>/dev/null || true
+
+          # Background recording; the CLI blocks until interrupted.
+          xcrun simctl io "$DEVICE" recordVideo --codec h264 "$OUT" &
+          REC_PID=$!
+          sleep 2
+          if ! kill -0 "$REC_PID" 2>/dev/null; then
+            echo "::error::Recorder exited immediately"; exit 1
+          fi
+
+          for SCREEN in $SEGMENTS; do
+            xcrun simctl terminate "$DEVICE" "$BUNDLE_ID" 2>/dev/null || true
+            xcrun simctl launch "$DEVICE" "$BUNDLE_ID" "--screen=$SCREEN" >/dev/null
+            sleep 4
+          done
+          xcrun simctl terminate "$DEVICE" "$BUNDLE_ID" 2>/dev/null || true
+
+          # Stop recording with SIGINT: simctl finalizes the container (writes
+          # the moov index) only on SIGINT; SIGTERM/SIGKILL leave an unplayable file.
+          kill -INT "$REC_PID" 2>/dev/null || true
+          wait "$REC_PID" 2>/dev/null || true
+          pkill -INT -f "recordVideo" 2>/dev/null || true
+
+          test -f "$OUT" || { echo "::error::Recording file missing"; exit 1; }
+          SIZE=$(stat -f%z "$OUT")
+          echo "Recording: $OUT ($SIZE bytes)"
+          test "$SIZE" -gt 10000 || { echo "::error::Recording too small ($SIZE bytes)"; exit 1; }
+
+          # Verify the container index was written (moov atom present).
+          python3 - "$OUT" <<'PY'
+          import sys
+          data = open(sys.argv[1], "rb").read()
+          if b"moov" not in data:
+              sys.exit("::error::Recording missing moov atom (recorder did not finalize)")
+          print("moov atom present; container finalized")
+          PY
+          afinfo "$OUT" | grep -E "duration|width|height" || true
+
+      - name: Upload recording artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: salvage-review-recording
+          path: recordings/
+          if-no-files-found: error
+
