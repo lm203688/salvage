@@ -58,7 +58,7 @@ final class SalvageEngineTests: XCTestCase {
     // MARK: Guard
 
     func testDefaultGuardIsTwoLanes() {
-        XCTAssertEqual(makeGame().guard.count, SalvageRules.guardLanes)
+        XCTAssertEqual(makeGame().covered.count, SalvageRules.guardLanes)
     }
 
     func testSetGuardAcceptsTwoDistinctLanes() {
