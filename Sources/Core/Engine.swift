@@ -95,7 +95,8 @@ final class SalvageGame: ObservableObject {
     @discardableResult
     func setGuard(_ lanes: [Int]) -> Bool {
         let unique = Array(Set(lanes)).sorted()
-        guard unique.count == SalvageRules.guardLanes,
+        guard unique.count == lanes.count,
+              unique.count == SalvageRules.guardLanes,
               unique.allSatisfy({ $0 >= 0 && $0 < SalvageRules.lanes }) else { return false }
         covered = unique
         return true
@@ -126,6 +127,7 @@ final class SalvageGame: ObservableObject {
             return
         }
         Tap.settle()
+        let hitBeforeOrder = lastHit
         lastHit = nil
 
         switch order {
@@ -145,7 +147,7 @@ final class SalvageGame: ObservableObject {
             }
 
         case .rollback:
-            if let hit = lastHit, hit.crew >= 0, hit.crew < crew.count {
+            if let hit = hitBeforeOrder, hit.crew >= 0, hit.crew < crew.count {
                 crew[hit.crew].hp = min(SalvageRules.crewHP, crew[hit.crew].hp + hit.amount)
                 crew[hit.crew].stress += SalvageRules.rollbackStress
                 logLine = "ROLLED \(crew[hit.crew].name) BACK · +\(hit.amount) HP · STRESS +\(SalvageRules.rollbackStress)"
